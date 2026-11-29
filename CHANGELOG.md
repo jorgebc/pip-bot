@@ -6,9 +6,12 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ---
 
-## [Unreleased]
+## [1.9.0] — 2026-11-29
 
 ### Added
+- `services/retropie.py` and `/retropie` — allowlisted `start`, `stop`, and `status` controls for the EmulationStation `retropie-es` systemd service; access is limited to `ALLOWED_AGENT_IDS`, subprocess execution is bounded, and stop responses warn that unsaved game progress may be lost
+- `tests/services/test_retropie.py` and `/retropie` cog tests — fixed arguments, status mapping, authorization, command failures, missing executables, timeout, and unexpected states
+- README and Raspberry Pi setup guidance — document the exact NOPASSWD sudoers invocations required for `retropie-es`
 - `services/kodi.py` and `/kodi` — allowlisted `start`, `stop`, `restart`, and `status` controls for the Kodi systemd service; access is limited to `ALLOWED_AGENT_IDS` and subprocess execution has a timeout
 - `config/settings.py` — parse and validate `ALLOWED_AGENT_IDS` as Discord user IDs
 - Kodi service and command tests for subprocess arguments, status mapping, authorization, failures, and timeout

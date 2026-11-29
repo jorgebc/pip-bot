@@ -1,4 +1,4 @@
-"""System commands: /ping, /status, /help, /temp, /reboot, /kodi."""
+"""System commands: /ping, /status, /help, /temp, /reboot, /kodi, /retropie."""
 
 import asyncio
 import subprocess
@@ -10,6 +10,7 @@ from discord.ext import commands
 from cogs._views import RebootConfirmView
 from config import get_settings
 from services.kodi import control_kodi_service_async
+from services.retropie import control_retropie_service_async
 from services.system import (
     get_cpu_temperature_async,
     get_journal_logs_async,
@@ -150,9 +151,7 @@ class SystemCog(commands.Cog):
                     ephemeral=True,
                 )
             except Exception as followup_error:
-                logger.error(
-                    f"Failed to send error response: {followup_error}", exc_info=True
-                )
+                logger.error(f"Failed to send error response: {followup_error}", exc_info=True)
 
     @app_commands.command(name="temp", description="Show current CPU temperature")
     @app_commands.checks.cooldown(1, 30)
@@ -311,9 +310,7 @@ class SystemCog(commands.Cog):
                 output = await get_journal_logs_async(lines)
 
                 if not output.strip():
-                    await interaction.followup.send(
-                        "No log output returned.", ephemeral=True
-                    )
+                    await interaction.followup.send("No log output returned.", ephemeral=True)
                     return
 
                 # Discord message limit is 2000 characters.
@@ -454,6 +451,94 @@ class SystemCog(commands.Cog):
                 ephemeral=True,
             )
 
+    @app_commands.command(
+        name="retropie",
+        description="Control the EmulationStation (RetroPie) systemd service",
+    )
+    @app_commands.describe(action="Action to perform on EmulationStation")
+    @app_commands.choices(
+        action=[
+            app_commands.Choice(name="start", value="start"),
+            app_commands.Choice(name="stop", value="stop"),
+            app_commands.Choice(name="status", value="status"),
+        ]
+    )
+    @app_commands.checks.cooldown(1, 30)
+    async def retropie(self, interaction: discord.Interaction, action: str) -> None:
+        """Control EmulationStation after checking the invoking user's allowlist membership.
+
+        Args:
+            interaction: Discord interaction object.
+            action: One of ``start``, ``stop`` or ``status``.
+        """
+        allowed_user_ids = get_settings().allowed_agent_ids
+        if interaction.user.id not in allowed_user_ids:
+            logger.warning(
+                "User %s was denied access to /retropie",
+                interaction.user.id,
+            )
+            await interaction.response.send_message(
+                "❌ No tienes permiso para usar este comando.",
+                ephemeral=True,
+            )
+            return
+
+        try:
+            await interaction.response.defer(ephemeral=True)
+            result = await control_retropie_service_async(action)
+            if action == "status":
+                message = f"Estado de EmulationStation: {result}."
+            elif action == "start":
+                message = "EmulationStation iniciado correctamente."
+            else:
+                message = (
+                    "EmulationStation detenido. Los procesos y el juego abierto se cerraron "
+                    "sin garantizar que se haya guardado la partida."
+                )
+            await interaction.followup.send(message, ephemeral=True)
+            logger.info("Responded to /retropie %s", action)
+        except ValueError:
+            logger.warning("Rejected invalid /retropie action: %s", action)
+            await interaction.followup.send(
+                "❌ Acción de EmulationStation no válida.",
+                ephemeral=True,
+            )
+        except subprocess.CalledProcessError as error:
+            logger.error(
+                "systemctl failed for /retropie %s (exit %s)",
+                action,
+                error.returncode,
+            )
+            await interaction.followup.send(
+                f"❌ No se pudo ejecutar la acción de EmulationStation "
+                f"(código {error.returncode}).",
+                ephemeral=True,
+            )
+        except FileNotFoundError:
+            logger.error("sudo or /usr/bin/systemctl not found for /retropie")
+            await interaction.followup.send(
+                "❌ No se pudo encontrar `sudo` o `/usr/bin/systemctl`.",
+                ephemeral=True,
+            )
+        except subprocess.TimeoutExpired:
+            logger.error("Timeout executing /retropie %s", action)
+            await interaction.followup.send(
+                "❌ La operación de EmulationStation superó el tiempo límite.",
+                ephemeral=True,
+            )
+        except RuntimeError:
+            logger.error("Unexpected systemctl status returned for /retropie")
+            await interaction.followup.send(
+                "❌ systemctl devolvió un estado inesperado para EmulationStation.",
+                ephemeral=True,
+            )
+        except OSError as error:
+            logger.error("Could not execute /retropie %s: %s", action, error, exc_info=True)
+            await interaction.followup.send(
+                "❌ No se pudo ejecutar el comando de systemd.",
+                ephemeral=True,
+            )
+
     @app_commands.command(name="help", description="Show all available commands")
     @app_commands.checks.cooldown(1, 60)
     async def help(self, interaction: discord.Interaction) -> None:
@@ -550,9 +635,7 @@ class SystemCog(commands.Cog):
                     ephemeral=True,
                 )
             except Exception as followup_error:
-                logger.error(
-                    f"Failed to send error response: {followup_error}", exc_info=True
-                )
+                logger.error(f"Failed to send error response: {followup_error}", exc_info=True)
 
 
 async def setup(bot: commands.Bot) -> None:
@@ -563,4 +646,3 @@ async def setup(bot: commands.Bot) -> None:
     """
     await bot.add_cog(SystemCog(bot))
     logger.debug("SystemCog loaded")
-

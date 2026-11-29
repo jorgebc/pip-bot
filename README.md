@@ -225,6 +225,19 @@ These are the concrete commands the bot must implement in Phase 1. They serve as
 ### `/kodi <action>`
 ✅ **Implemented.** Controls the `kodi` systemd service with `start`, `stop`, `restart`, or `status`. Only Discord user IDs listed in `ALLOWED_AGENT_IDS` may invoke it; when the variable is unset or empty, access is denied to everyone. Uses `sudo /usr/bin/systemctl` with a fixed action allowlist and a subprocess timeout.
 
+### `/retropie <action>`
+✅ **Implemented.** Controls the `retropie-es` systemd service with `start`, `stop`, or `status`. Only Discord user IDs listed in `ALLOWED_AGENT_IDS` may invoke it. The bot uses only the exact NOPASSWD sudoers invocations below; it never uses `restart`, `status` as a systemctl verb, or any other unit. Kodi and EmulationStation are mutually exclusive through the systemd units, so starting one can stop the other. Stopping EmulationStation kills the process group and the open emulator; an unsaved in-game session may be lost.
+
+The required sudoers rules for the `pi` bot user are:
+
+```text
+pi ALL=(ALL) NOPASSWD: /usr/bin/systemctl start retropie-es
+pi ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop retropie-es
+pi ALL=(ALL) NOPASSWD: /usr/bin/systemctl is-active retropie-es
+```
+
+These rules should be placed in a dedicated sudoers file (for example `/etc/sudoers.d/pip-bot`) and validated with `visudo`. Do not grant wildcard systemctl access: there is no sudo permission for `restart`, `status`, or other units.
+
 The bot synchronizes slash commands to the configured guild automatically on startup. Restart the bot after deploying this command; no manual sync command is needed.
 
 ### `/network`
@@ -521,7 +534,7 @@ The full roadmap with phases, milestones, and completion criteria lives in [`ROA
 | `DISCORD_TOKEN` | ✅ Phase 1+ | — | Bot token from Discord Developer Portal |
 | `DISCORD_GUILD_ID` | ✅ Phase 1+ | — | Your server ID (enables fast slash command registration) |
 | `LOG_LEVEL` | ❌ | `INFO` | Logging level: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
-| `ALLOWED_AGENT_IDS` | ❌ | — | Comma-separated Discord user IDs allowed to use `/kodi`; unset/empty denies access |
+| `ALLOWED_AGENT_IDS` | ❌ | — | Comma-separated Discord user IDs allowed to use `/kodi` and `/retropie`; unset/empty denies access |
 | `PIHOLE_HOST` | ❌ | `localhost` | Pi-hole hostname or IP; override if Pi-hole is not on the same host |
 | `PIHOLE_PORT` | ❌ | `80` | Pi-hole HTTP port |
 | `PIHOLE_PASSWORD` | ❌ | — | Web admin password; required for `/pihole enable`, `disable`, `top` |
@@ -534,7 +547,7 @@ The full roadmap with phases, milestones, and completion criteria lives in [`ROA
 **Notes:**
 - Copy `.env.example` to `.env` and fill in required values
 - **Never commit `.env` to Git** — it contains secrets
-- `/kodi` is unavailable until `ALLOWED_AGENT_IDS` contains at least one valid Discord user ID
+- `/kodi` and `/retropie` are unavailable until `ALLOWED_AGENT_IDS` contains at least one valid Discord user ID
 - NAS variables: if `NAS_HOST` is set, all four `NAS_*` variables must be set (enforced by `config/settings.py`)
 - Phase 2–3 variables are optional in Phase 1; validation enforces that all-or-nothing rule for each section
 

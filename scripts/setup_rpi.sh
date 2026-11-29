@@ -286,6 +286,32 @@ check_reboot_sudoers() {
     log_warn "Setup will continue, but /reboot will not work until sudoers is updated."
 }
 
+# Validate that the bot can control only the configured EmulationStation systemd unit.
+check_retropie_sudoers() {
+    log_section "Checking Sudoers Entries for EmulationStation"
+
+    local sudo_list
+    sudo_list="$(sudo -l -n 2>/dev/null || true)"
+
+    if echo "$sudo_list" | grep -Fq "/usr/bin/systemctl start retropie-es" &&
+       echo "$sudo_list" | grep -Fq "/usr/bin/systemctl stop retropie-es" &&
+       echo "$sudo_list" | grep -Fq "/usr/bin/systemctl is-active retropie-es"; then
+        log_info "Sudoers entries for EmulationStation are configured correctly"
+        return 0
+    fi
+
+    log_warn "One or more passwordless sudo rules for EmulationStation are missing."
+    echo ""
+    echo "  The /retropie Discord command requires exactly these rules:"
+    echo "    ${PROJECT_USER} ALL=(ALL) NOPASSWD: /usr/bin/systemctl start retropie-es"
+    echo "    ${PROJECT_USER} ALL=(ALL) NOPASSWD: /usr/bin/systemctl stop retropie-es"
+    echo "    ${PROJECT_USER} ALL=(ALL) NOPASSWD: /usr/bin/systemctl is-active retropie-es"
+    echo ""
+    echo "  Add them with: sudo visudo -f /etc/sudoers.d/pip-bot"
+    echo "  Do not add wildcard systemctl permissions."
+    log_warn "Setup will continue, but /retropie will not work until sudoers is updated."
+}
+
 # Final summary
 print_summary() {
     log_section "Setup Complete!"
@@ -345,6 +371,7 @@ main() {
     install_systemd_service
     enable_service
     check_reboot_sudoers
+    check_retropie_sudoers
     print_summary
 }
 
