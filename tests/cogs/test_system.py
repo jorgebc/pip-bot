@@ -248,16 +248,17 @@ class TestSystemCogHelp:
         assert isinstance(embed, discord.Embed)
         embed_dict = embed.to_dict()
         # Fallback should include basic commands
-        assert any("ping" in str(field.get("value", "")).lower()
-                   for field in embed_dict.get("fields", []))
+        assert any(
+            "ping" in str(field.get("value", "")).lower() for field in embed_dict.get("fields", [])
+        )
 
     @pytest.mark.asyncio
     async def test_help_command_error_handling(self):
         """Test help command error handling."""
         bot = MagicMock(spec=discord.ext.commands.Bot)
-        bot.cogs = {"BadCog": MagicMock(get_app_commands=MagicMock(
-            side_effect=RuntimeError("Cog error")
-        ))}
+        bot.cogs = {
+            "BadCog": MagicMock(get_app_commands=MagicMock(side_effect=RuntimeError("Cog error")))
+        }
 
         interaction = AsyncMock(spec=discord.Interaction)
         interaction.response.send_message = AsyncMock()
@@ -491,6 +492,167 @@ class TestSystemCogKodi:
             await cog.kodi.callback(cog, interaction, "restart")
 
         assert "tiempo límite" in interaction.followup.send.call_args.args[0]
+
+
+class TestSystemCogRetropie:
+    """Test the /retropie command authorization and user-facing responses."""
+
+    _RETROPIE_GLOBALS = SystemCog.retropie.callback.__globals__
+
+    @staticmethod
+    def _interaction(user_id):
+        interaction = AsyncMock(spec=discord.Interaction)
+        interaction.user = MagicMock(id=user_id)
+        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        return interaction
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("allowed_user_ids", [frozenset(), frozenset({123})])
+    async def test_unauthorized_user_is_denied_ephemerally(self, allowed_user_ids):
+        """A user outside ALLOWED_AGENT_IDS is denied before service execution."""
+        interaction = self._interaction(42)
+        service = AsyncMock(return_value="")
+        settings = MagicMock(allowed_agent_ids=allowed_user_ids)
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "start")
+
+        interaction.response.send_message.assert_awaited_once_with(
+            "❌ No tienes permiso para usar este comando.",
+            ephemeral=True,
+        )
+        interaction.response.defer.assert_not_awaited()
+        service.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_authorized_user_can_check_status(self):
+        """An allowlisted user receives a private readable service status."""
+        interaction = self._interaction(123)
+        service = AsyncMock(return_value="activo")
+        settings = MagicMock(allowed_agent_ids=frozenset({123}))
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "status")
+
+        service.assert_awaited_once_with("status")
+        interaction.followup.send.assert_awaited_once_with(
+            "Estado de EmulationStation: activo.",
+            ephemeral=True,
+        )
+
+    @pytest.mark.asyncio
+    async def test_stop_warns_about_process_and_save_effect(self):
+        """Stop response does not imply a clean shutdown or saved progress."""
+        interaction = self._interaction(123)
+        service = AsyncMock(return_value="")
+        settings = MagicMock(allowed_agent_ids=frozenset({123}))
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "stop")
+
+        response = interaction.followup.send.call_args.args[0]
+        assert "juego abierto" in response
+        assert "sin garantizar" in response
+
+    @pytest.mark.asyncio
+    async def test_systemctl_failure_returns_clear_message(self):
+        """A failed systemctl call does not expose subprocess stderr."""
+        interaction = self._interaction(123)
+        service = AsyncMock(
+            side_effect=subprocess.CalledProcessError(
+                returncode=1,
+                cmd=["sudo", "/usr/bin/systemctl", "start", "retropie-es"],
+                stderr="sensitive system detail",
+            )
+        )
+        settings = MagicMock(allowed_agent_ids=frozenset({123}))
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "start")
+
+        response = interaction.followup.send.call_args.args[0]
+        assert "código 1" in response
+        assert "sensitive system detail" not in response
+
+    @pytest.mark.asyncio
+    async def test_timeout_returns_clear_message(self):
+        """A systemctl timeout is handled without exposing an exception."""
+        interaction = self._interaction(123)
+        service = AsyncMock(side_effect=subprocess.TimeoutExpired(cmd="systemctl", timeout=40))
+        settings = MagicMock(allowed_agent_ids=frozenset({123}))
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "start")
+
+        assert "tiempo límite" in interaction.followup.send.call_args.args[0]
+
+    @pytest.mark.asyncio
+    async def test_missing_executable_returns_clear_message(self):
+        """Missing sudo or systemctl is presented as a configuration problem."""
+        interaction = self._interaction(123)
+        service = AsyncMock(side_effect=FileNotFoundError)
+        settings = MagicMock(allowed_agent_ids=frozenset({123}))
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "status")
+
+        assert "sudo" in interaction.followup.send.call_args.args[0]
+
+    @pytest.mark.asyncio
+    async def test_unexpected_status_returns_clear_message(self):
+        """Unexpected or transient systemd states do not become valid status values."""
+        interaction = self._interaction(123)
+        service = AsyncMock(side_effect=RuntimeError)
+        settings = MagicMock(allowed_agent_ids=frozenset({123}))
+        with patch.dict(
+            self._RETROPIE_GLOBALS,
+            {
+                "get_settings": MagicMock(return_value=settings),
+                "control_retropie_service_async": service,
+            },
+        ):
+            cog = SystemCog(MagicMock())
+            await cog.retropie.callback(cog, interaction, "status")
+
+        assert "estado inesperado" in interaction.followup.send.call_args.args[0]
 
 
 class TestSystemCogInitialization:
